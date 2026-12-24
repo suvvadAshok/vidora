@@ -1,0 +1,44 @@
+{
+  "name": "vidora",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vidora — AI-powered personal video learning companion",
+  "packageManager": "pnpm@10.13.1",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @vidora/api --filter @vidora/worker --filter @vidora/web dev",
+    "dev:api": "pnpm --filter @vidora/api dev",
+    "dev:worker": "pnpm --filter @vidora/worker dev",
+    "dev:web": "pnpm --filter @vidora/web dev",
+    "build": "pnpm --filter @vidora/contracts build && pnpm --filter @vidora/config build && pnpm --filter @vidora/database build && pnpm --filter @vidora/ai build && pnpm --filter @vidora/api build && pnpm --filter @vidora/worker build && pnpm --filter @vidora/web build",
+    "lint": "pnpm -r --if-present lint",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,md}\"",
+    "db:generate": "pnpm --filter @vidora/database db:generate",
+    "db:migrate": "pnpm --filter @vidora/database db:migrate",
+    "db:migrate:deploy": "pnpm --filter @vidora/database db:migrate:deploy",
+    "db:studio": "pnpm --filter @vidora/database db:studio"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.21.0",
+    "@types/node": "^22.13.5",
+    "eslint": "^9.21.0",
+    "prettier": "^3.5.2",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.25.0",
+    "vitest": "^3.0.7"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "esbuild",
+      "prisma"
+    ]
+  }
+}

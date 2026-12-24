@@ -1,0 +1,247 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector]
+}
+
+model User {
+  id                String         @id @default(uuid()) @db.Uuid
+  email             String         @unique
+  passwordHash      String
+  name              String
+  authProviderId    String?
+  preferredLanguage String         @default("en")
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  videos            Video[]
+  conversations     Conversation[]
+  learningNotes     LearningNote[]
+  audioAssets       AudioAsset[]
+  usageRecords      UsageRecord[]
+
+  @@index([email])
+}
+
+model Video {
+  id              String          @id @default(uuid()) @db.Uuid
+  ownerId         String          @db.Uuid
+  sourcePlatform  String
+  sourceVideoId   String
+  canonicalUrl    String
+  title           String?
+  description     String?
+  thumbnailUrl    String?
+  durationSeconds Int?
+  language        String?
+  status          String          @default("queued")
+  stage           String          @default("queued")
+  errorCode       String?
+  errorMessage    String?
+  isFavorite      Boolean         @default(false)
+  expiresAt       DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  owner           User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  jobs            ProcessingJob[]
+  transcripts     Transcript[]
+  summaries       Summary[]
+  chapters        Chapter[]
+  conversations   Conversation[]
+  learningNotes   LearningNote[]
+  audioAssets     AudioAsset[]
+  usageRecords    UsageRecord[]
+
+  @@unique([ownerId, sourcePlatform, sourceVideoId])
+  @@index([ownerId, createdAt])
+  @@index([ownerId, status])
+  @@index([isFavorite, expiresAt])
+}
+
+model ProcessingJob {
+  id             String    @id @default(uuid()) @db.Uuid
+  videoId        String    @db.Uuid
+  jobType        String    @default("video_ingestion")
+  status         String    @default("queued")
+  stage          String    @default("queued")
+  attempts       Int       @default(0)
+  startedAt      DateTime?
+  completedAt    DateTime?
+  errorCode      String?
+  errorMessage   String?
+  idempotencyKey String    @unique
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  video          Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@index([videoId, createdAt])
+  @@index([status])
+}
+
+model Transcript {
+  id         String            @id @default(uuid()) @db.Uuid
+  videoId    String            @db.Uuid
+  sourceType String
+  provider   String
+  language   String            @default("en")
+  status     String            @default("ready")
+  fullText   String
+  version    Int               @default(1)
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  video      Video             @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  chunks     TranscriptChunk[]
+
+  @@index([videoId, version])
+}
+
+model TranscriptChunk {
+  id               String                       @id @default(uuid()) @db.Uuid
+  transcriptId     String                       @db.Uuid
+  sequence         Int
+  text             String
+  startMs          Int
+  endMs            Int
+  tokenCount       Int
+  embedding        Unsupported("vector(1536)")?
+  embeddingModel   String?
+  embeddingVersion String?
+  createdAt        DateTime                     @default(now())
+
+  transcript       Transcript                   @relation(fields: [transcriptId], references: [id], onDelete: Cascade)
+
+  @@unique([transcriptId, sequence])
+  @@index([transcriptId, startMs])
+}
+
+model Summary {
+  id            String   @id @default(uuid()) @db.Uuid
+  videoId       String   @db.Uuid
+  summaryType   String
+  content       Json
+  model         String
+  promptVersion String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  video         Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@index([videoId, summaryType])
+}
+
+model Chapter {
+  id        String   @id @default(uuid()) @db.Uuid
+  videoId   String   @db.Uuid
+  title     String
+  startMs   Int
+  endMs     Int
+  summary   String
+  sequence  Int
+  createdAt DateTime @default(now())
+
+  video     Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@unique([videoId, sequence])
+  @@index([videoId, startMs])
+}
+
+model Conversation {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  videoId   String    @db.Uuid
+  title     String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  video     Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  messages  Message[]
+
+  @@index([userId, videoId, createdAt])
+}
+
+model Message {
+  id                   String       @id @default(uuid()) @db.Uuid
+  conversationId       String       @db.Uuid
+  role                 String
+  content              String
+  generalKnowledgeNote String?
+  insufficientEvidence Boolean      @default(false)
+  citations            Json         @default("[]")
+  mode                 String?
+  model                String?
+  tokenUsage           Json?
+  createdAt            DateTime     @default(now())
+
+  conversation         Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  audioAssets          AudioAsset[]
+
+  @@index([conversationId, createdAt])
+}
+
+model LearningNote {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @db.Uuid
+  videoId       String   @db.Uuid
+  content       String
+  sourceStartMs Int?
+  sourceEndMs   Int?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  video         Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@index([userId, videoId, createdAt])
+}
+
+model AudioAsset {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @db.Uuid
+  videoId         String   @db.Uuid
+  messageId       String?  @db.Uuid
+  textHash        String
+  provider        String
+  model           String
+  voice           String
+  language        String   @default("en")
+  storageKey      String
+  contentType     String   @default("audio/wav")
+  durationSeconds Int      @default(0)
+  status          String   @default("ready")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  video           Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  message         Message? @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@index([userId, videoId, textHash, voice, language, provider, model])
+}
+
+model UsageRecord {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @db.Uuid
+  videoId       String?  @db.Uuid
+  operation     String
+  provider      String
+  model         String
+  inputUnits    Int      @default(0)
+  outputUnits   Int      @default(0)
+  estimatedCost Float    @default(0)
+  createdAt     DateTime @default(now())
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  video         Video?   @relation(fields: [videoId], references: [id], onDelete: SetNull)
+
+  @@index([userId, operation, createdAt])
+}
+
