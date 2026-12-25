@@ -36,9 +36,25 @@ export type SummaryType = z.infer<typeof SummaryTypeSchema>;
 export const TranscriptSourceTypeSchema = z.enum([
   'youtube_captions',
   'user_upload_stt',
+  'manual_text',
   'mock_captions',
 ]);
 export type TranscriptSourceType = z.infer<typeof TranscriptSourceTypeSchema>;
+
+export const ALLOWED_UPLOAD_MIME_TYPES = [
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/m4a',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/ogg',
+  'audio/webm',
+] as const;
 
 // Auth
 export const RegisterRequestSchema = z.object({
@@ -77,6 +93,20 @@ export const SubmitVideoRequestSchema = z.object({
 });
 export type SubmitVideoRequest = z.infer<typeof SubmitVideoRequestSchema>;
 
+export const SubmitManualSourceRequestSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  sourceUrl: z
+    .string()
+    .trim()
+    .max(2048)
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  text: z.string().trim().min(20).max(200_000),
+  language: z.string().trim().min(2).max(16).optional(),
+  idempotencyKey: z.string().trim().min(1).max(128).optional(),
+});
+export type SubmitManualSourceRequest = z.infer<typeof SubmitManualSourceRequestSchema>;
+
 export const PaginationQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
@@ -99,7 +129,9 @@ export const VideoItemSchema = z.object({
   sourcePlatform: z.string(),
   sourceVideoId: z.string(),
   canonicalUrl: z.string(),
-  embedUrl: z.string(),
+  embedUrl: z.string().nullable(),
+  mediaUrl: z.string().nullable(),
+  mediaMimeType: z.string().nullable(),
   title: z.string().nullable(),
   description: z.string().nullable(),
   thumbnailUrl: z.string().nullable(),

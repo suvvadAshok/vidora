@@ -3,6 +3,7 @@ import type {
   TranscriptFetchResult,
   VideoMetadataResult,
   VideoSourceAdapter,
+  VideoSourceContext,
 } from '../types.js';
 
 function parseIsoDurationToSeconds(iso: string): number | null {
@@ -87,7 +88,8 @@ export class YouTubeVideoSourceAdapter implements VideoSourceAdapter {
     this.apiKey = apiKey;
   }
 
-  async fetchMetadata(sourceVideoId: string, canonicalUrl: string): Promise<VideoMetadataResult> {
+  async fetchMetadata(ctx: VideoSourceContext): Promise<VideoMetadataResult> {
+    const { sourceVideoId, canonicalUrl } = ctx;
     if (this.apiKey) {
       const apiUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
       apiUrl.searchParams.set('id', sourceVideoId);
@@ -158,10 +160,9 @@ export class YouTubeVideoSourceAdapter implements VideoSourceAdapter {
     };
   }
 
-  async fetchTranscript(
-    sourceVideoId: string,
-    preferredLanguage = 'en',
-  ): Promise<TranscriptFetchResult> {
+  async fetchTranscript(ctx: VideoSourceContext): Promise<TranscriptFetchResult> {
+    const sourceVideoId = ctx.sourceVideoId;
+    const preferredLanguage = ctx.preferredLanguage ?? 'en';
     try {
       const playerRes = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST',

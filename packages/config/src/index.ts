@@ -35,6 +35,11 @@ const EnvSchema = z.object({
 
   STT_PROVIDER: z.enum(['mock', 'openai']).default('mock'),
   STT_API_KEY: z.string().optional().default(''),
+  STT_MODEL: z.string().default('whisper-1'),
+  MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(500).default(100),
+  MAX_UPLOAD_DURATION_SECONDS: z.coerce.number().int().min(10).max(14400).default(3600),
+  FFMPEG_PATH: z.string().default('ffmpeg'),
+  FFPROBE_PATH: z.string().default('ffprobe'),
 
   TTS_PROVIDER: z.enum(['mock', 'openai']).default('mock'),
   TTS_API_KEY: z.string().optional().default(''),
@@ -66,6 +71,14 @@ let cachedConfig: AppConfig | null = null;
 
 export function resetConfigCache(): void {
   cachedConfig = null;
+}
+
+export function resolveStorageDir(config: AppConfig = loadConfig()): string {
+  if (path.isAbsolute(config.OBJECT_STORAGE_LOCAL_DIR)) {
+    return config.OBJECT_STORAGE_LOCAL_DIR;
+  }
+  const repoRoot = path.resolve(__dirname, '../../..');
+  return path.resolve(repoRoot, config.OBJECT_STORAGE_LOCAL_DIR);
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {

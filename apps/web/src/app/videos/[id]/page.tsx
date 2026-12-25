@@ -16,6 +16,8 @@ import {
   ArrowLeft,
   BookOpen,
   Clock,
+  ExternalLink,
+  FileAudio,
   FileText,
   Headphones,
   Heart,
@@ -50,6 +52,7 @@ export default function VideoWorkspacePage() {
   const { user, loading: authLoading, notify } = useAuth();
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const mediaRef = useRef<HTMLMediaElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const [video, setVideo] = useState<VideoItem | null>(null);
@@ -88,12 +91,20 @@ export default function VideoWorkspacePage() {
   const [audioError, setAudioError] = useState<string | null>(null);
 
   const seekVideoTo = useCallback((ms: number) => {
-    const seconds = Math.max(0, Math.floor(ms / 1000));
+    const seconds = Math.max(0, ms / 1000);
     setActiveSeekMs(ms);
+
+    const media = mediaRef.current;
+    if (media) {
+      media.currentTime = seconds;
+      void media.play().catch(() => {});
+      return;
+    }
+
     const frame = iframeRef.current;
     if (frame?.contentWindow) {
       frame.contentWindow.postMessage(
-        JSON.stringify({ event: 'command', func: 'seekTo', args: [seconds, true] }),
+        JSON.stringify({ event: 'command', func: 'seekTo', args: [Math.floor(seconds), true] }),
         '*',
       );
       frame.contentWindow.postMessage(
@@ -467,18 +478,103 @@ export default function VideoWorkspacePage() {
 
       {/* Main Responsive Workspace Grid */}
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left Column: Video Player + Chapters / Transcript */}
+        {/* Left Column: Platform-Aware Player + Chapters / Transcript */}
         <div className="space-y-5 lg:col-span-7">
-          <div className="overflow-hidden rounded-2xl border border-slate-800 bg-black aspect-video">
-            <iframe
-              ref={iframeRef}
-              src={`${video.embedUrl}?enablejsapi=1&rel=0`}
-              title={video.title ?? 'YouTube video player'}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen
-              className="h-full w-full"
-            />
-          </div>
+          {video.sourcePlatform === 'youtube' && video.embedUrl ? (
+            <div className="overflow-hidden rounded-2xl border border-slate-800 bg-black aspect-video">
+              <iframe
+                ref={iframeRef}
+                src={`${video.embedUrl}?enablejsapi=1&rel=0`}
+                title={video.title ?? 'YouTube video player'}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+                className="h-full w-full"
+              />
+            </div>
+          ) : video.sourcePlatform === 'upload' && video.mediaUrl ? (
+            video.mediaMimeType?.startsWith('audio/') ? (
+              <div className="rounded-2xl border border-slate-800 bg-[#121829] p-5">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                    <FileAudio className="h-4 w-4 text-sky-400" />
+                    Uploaded Audio Player
+                  </div>
+                  {video.canonicalUrl.startsWith('http') && (
+                    <a
+                      href={video.canonicalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-indigo-300 hover:text-indigo-200"
+                    >
+                      Source Link <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                </div>
+                <audio
+                  ref={(el) => {
+                    mediaRef.current = el;
+                  }}
+                  controls
+                  src={video.mediaUrl}
+                  className="w-full"
+                />
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="overflow-hidden rounded-2xl border border-slate-800 bg-black aspect-video">
+                  <video
+                    ref={(el) => {
+                      mediaRef.current = el;
+                    }}
+                    controls
+                    playsInline
+                    src={video.mediaUrl}
+                    className="h-full w-full"
+                  />
+                </div>
+                {video.canonicalUrl.startsWith('http') && (
+                  <div className="flex justify-end">
+                    <a
+                      href={video.canonicalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-indigo-300 hover:text-indigo-200"
+                    >
+                      Open original source link <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+                )}
+              </div>
+            )
+          ) : (
+            <div className="rounded-2xl border border-slate-800 bg-[#121829] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-purple-500/20 px-2.5 py-0.5 text-xs font-medium text-purple-200">
+                    <FileText className="h-3.5 w-3.5" /> Notes & Transcript Source
+                  </span>
+                  {transcript?.totalSegments ? (
+                    <span className="text-xs text-slate-400">
+                      {transcript.totalSegments} indexed segments
+                    </span>
+                  ) : null}
+                </div>
+                {video.canonicalUrl.startsWith('http') && (
+                  <a
+                    href={video.canonicalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-indigo-300 hover:border-indigo-500/50 hover:text-indigo-200"
+                  >
+                    Open Original Link <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                )}
+              </div>
+              {video.description && (
+                <p className="mt-2 text-xs text-slate-400">{video.description}</p>
+              )}
+            </div>
+          )}
 
           <div className="rounded-2xl border border-slate-800 bg-[#121829]">
             <div className="flex border-b border-slate-800 px-4 pt-3">

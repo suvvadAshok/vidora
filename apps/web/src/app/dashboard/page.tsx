@@ -3,6 +3,7 @@
 import {
   formatMs,
   parseAndValidateVideoUrl,
+  validateOptionalReferenceUrl,
   type UsageSummary,
   type VideoItem,
 } from '@vidora/contracts';
@@ -11,12 +12,16 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  FileAudio,
+  FileText,
   Heart,
+  Link2,
   Loader2,
   Plus,
   RefreshCw,
   Search,
   Trash2,
+  Upload,
   Video,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -54,6 +59,28 @@ function StatusBadge({ status, stage }: { status: VideoItem['status']; stage: Vi
   );
 }
 
+function PlatformBadge({ platform }: { platform: string }) {
+  if (platform === 'upload') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-2 py-0.5 text-[11px] font-medium text-sky-200 backdrop-blur">
+        <Upload className="h-3 w-3" /> Upload
+      </span>
+    );
+  }
+  if (platform === 'manual') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-purple-500/20 px-2 py-0.5 text-[11px] font-medium text-purple-200 backdrop-blur">
+        <FileText className="h-3 w-3" /> Notes
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-slate-200 backdrop-blur">
+      YouTube
+    </span>
+  );
+}
+
 function formatExpiryHint(expiresAt: string | null): string {
   if (!expiresAt) return 'Saved permanently';
   const diffMs = new Date(expiresAt).getTime() - Date.now();
@@ -72,9 +99,22 @@ export default function DashboardPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [intakeTab, setIntakeTab] = useState<'youtube' | 'upload' | 'manual'>('youtube');
   const [urlInput, setUrlInput] = useState('');
   const [urlError, setUrlError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // Upload state
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadTitle, setUploadTitle] = useState('');
+  const [uploadRefUrl, setUploadRefUrl] = useState('');
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  // Manual link + notes/transcript state
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualSourceUrl, setManualSourceUrl] = useState('');
+  const [manualText, setManualText] = useState('');
+  const [manualError, setManualError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -146,6 +186,88 @@ export default function DashboardPage() {
     }
   };
 
+  const handleUploadMedia = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUploadError(null);
+    if (!uploadFile) {
+      setUploadError('Please choose a video or audio file to upload.');
+      return;
+    }
+    if (uploadFile.size > 100 * 1024 * 1024) {
+      setUploadError('File exceeds the 100 MB upload limit.');
+      return;
+    }
+    if (uploadRefUrl.trim()) {
+      const checked = validateOptionalReferenceUrl(uploadRefUrl);
+      if (!checked.ok) {
+        setUploadError(checked.message);
+        return;
+      }
+    }
+
+    setSubmitting(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', uploadFile);
+      if (uploadTitle.trim()) formData.append('title', uploadTitle.trim());
+      if (uploadRefUrl.trim()) formData.append('sourceUrl', uploadRefUrl.trim());
+      const res = await api.videos.upload(formData);
+      setUploadFile(null);
+      setUploadTitle('');
+      setUploadRefUrl('');
+      notify(
+        'success',
+        res.reused ? 'This media file is already in your library.' : 'Media uploaded and queued for transcription.',
+      );
+      router.push(`/videos/${res.video.id}`);
+    } catch (err) {
+      setUploadError(err instanceof ApiClientError ? err.message : 'Unable to upload file.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSubmitManual = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setManualError(null);
+    if (!manualTitle.trim()) {
+      setManualError('Please enter a title.');
+      return;
+    }
+    if (manualText.trim().length < 20) {
+      setManualError('Please paste at least 20 characters of caption, transcript, or notes.');
+      return;
+    }
+    if (manualSourceUrl.trim()) {
+      const checked = validateOptionalReferenceUrl(manualSourceUrl);
+      if (!checked.ok) {
+        setManualError(checked.message);
+        return;
+      }
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await api.videos.submitManual({
+        title: manualTitle.trim(),
+        sourceUrl: manualSourceUrl.trim() || undefined,
+        text: manualText.trim(),
+      });
+      setManualTitle('');
+      setManualSourceUrl('');
+      setManualText('');
+      notify(
+        'success',
+        res.reused ? 'This entry is already in your library.' : 'Content queued for indexing & summary.',
+      );
+      router.push(`/videos/${res.video.id}`);
+    } catch (err) {
+      setManualError(err instanceof ApiClientError ? err.message : 'Unable to submit content.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleRetry = async (videoId: string) => {
     try {
       await api.videos.retry(videoId);
@@ -201,7 +323,7 @@ export default function DashboardPage() {
         <div>
           <h1 className="text-2xl font-bold text-white sm:text-3xl">Learning Dashboard</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Submit a supported YouTube URL to build a timestamped learning workspace.
+            Add a YouTube URL, upload a video/audio file (e.g., downloaded Reels), or paste a link with notes/transcript.
           </p>
         </div>
 
@@ -220,41 +342,184 @@ export default function DashboardPage() {
         )}
       </div>
 
-      {/* Add Video Form */}
-      <form
-        onSubmit={handleSubmitVideo}
-        className="mt-6 rounded-2xl border border-slate-800 bg-[#121829] p-4 sm:p-5"
-      >
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <label htmlFor="dashboard-video-url" className="sr-only">
-            YouTube video URL
-          </label>
-          <input
-            id="dashboard-video-url"
-            type="url"
-            value={urlInput}
-            onChange={(e) => {
-              setUrlInput(e.target.value);
-              if (urlError) setUrlError(null);
-            }}
-            placeholder="https://www.youtube.com/watch?v=..."
-            className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={submitting}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-60"
-          >
-            <Plus className="h-4 w-4" />
-            {submitting ? 'Submitting...' : 'Add Video'}
-          </button>
+      {/* Multi-Source Intake Card */}
+      <div className="mt-6 rounded-2xl border border-slate-800 bg-[#121829] p-4 sm:p-5">
+        <div className="mb-4 flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+          {[
+            { id: 'youtube' as const, label: 'YouTube URL', icon: Link2 },
+            { id: 'upload' as const, label: 'Upload Video / Audio', icon: Upload },
+            { id: 'manual' as const, label: 'Link + Notes / Transcript', icon: FileText },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setIntakeTab(tab.id)}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                intakeTab === tab.id
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              <tab.icon className="h-3.5 w-3.5" />
+              {tab.label}
+            </button>
+          ))}
         </div>
-        {urlError && (
-          <p role="alert" className="mt-2.5 text-sm text-red-400">
-            {urlError}
-          </p>
+
+        {intakeTab === 'youtube' && (
+          <form onSubmit={handleSubmitVideo}>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <label htmlFor="dashboard-video-url" className="sr-only">
+                YouTube video URL
+              </label>
+              <input
+                id="dashboard-video-url"
+                type="url"
+                value={urlInput}
+                onChange={(e) => {
+                  setUrlInput(e.target.value);
+                  if (urlError) setUrlError(null);
+                }}
+                placeholder="https://www.youtube.com/watch?v=..."
+                className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-60"
+              >
+                <Plus className="h-4 w-4" />
+                {submitting ? 'Submitting...' : 'Add Video'}
+              </button>
+            </div>
+            {urlError && (
+              <p role="alert" className="mt-2.5 text-sm text-red-400">
+                {urlError}
+              </p>
+            )}
+          </form>
         )}
-      </form>
+
+        {intakeTab === 'upload' && (
+          <form onSubmit={handleUploadMedia} className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="dashboard-media-file"
+                  className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-700 bg-slate-900/70 px-4 py-5 text-center transition hover:border-indigo-500/60"
+                >
+                  <Upload className="h-5 w-5 text-indigo-400" />
+                  <span className="mt-1.5 text-sm font-medium text-white">
+                    {uploadFile ? uploadFile.name : 'Choose a video or audio file (MP4, MOV, WebM, MP3, M4A, WAV)'}
+                  </span>
+                  <span className="mt-0.5 text-xs text-slate-400">
+                    {uploadFile
+                      ? `${(uploadFile.size / (1024 * 1024)).toFixed(2)} MB`
+                      : 'Up to 100 MB · Transcribed automatically with timestamps'}
+                  </span>
+                  <input
+                    id="dashboard-media-file"
+                    type="file"
+                    accept="video/mp4,video/quicktime,video/webm,audio/mpeg,audio/mp4,audio/wav,audio/ogg,.mp4,.mov,.webm,.mp3,.m4a,.wav,.ogg"
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0] ?? null;
+                      setUploadFile(picked);
+                      if (uploadError) setUploadError(null);
+                    }}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+              <input
+                type="text"
+                value={uploadTitle}
+                onChange={(e) => setUploadTitle(e.target.value)}
+                placeholder="Optional title (defaults to file name)"
+                className="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+              <input
+                type="url"
+                value={uploadRefUrl}
+                onChange={(e) => setUploadRefUrl(e.target.value)}
+                placeholder="Optional source link (e.g., Instagram Reel URL)"
+                className="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              {uploadError ? (
+                <p role="alert" className="text-sm text-red-400">
+                  {uploadError}
+                </p>
+              ) : (
+                <span className="text-xs text-slate-400">
+                  Ideal for downloaded Instagram Reels, podcasts, or lecture recordings.
+                </span>
+              )}
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-60"
+              >
+                <Upload className="h-4 w-4" />
+                {submitting ? 'Uploading...' : 'Upload & Transcribe'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {intakeTab === 'manual' && (
+          <form onSubmit={handleSubmitManual} className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <input
+                type="text"
+                value={manualTitle}
+                onChange={(e) => {
+                  setManualTitle(e.target.value);
+                  if (manualError) setManualError(null);
+                }}
+                placeholder="Title (e.g., Instagram Reel: How Indexing Works)"
+                className="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+              <input
+                type="url"
+                value={manualSourceUrl}
+                onChange={(e) => setManualSourceUrl(e.target.value)}
+                placeholder="Optional link (e.g., https://www.instagram.com/reel/...)"
+                className="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <textarea
+              rows={4}
+              value={manualText}
+              onChange={(e) => {
+                setManualText(e.target.value);
+                if (manualError) setManualError(null);
+              }}
+              placeholder="Paste the Reel's caption, Live Captions transcript, or key points you want Vidora to summarize and explain..."
+              className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+            />
+            <div className="flex items-center justify-between gap-3">
+              {manualError ? (
+                <p role="alert" className="text-sm text-red-400">
+                  {manualError}
+                </p>
+              ) : (
+                <span className="text-xs text-slate-400">
+                  Saves the link as a bookmark and builds a full summary + AI Tutor workspace.
+                </span>
+              )}
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-60"
+              >
+                <Plus className="h-4 w-4" />
+                {submitting ? 'Saving...' : 'Create Workspace'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
 
       {/* Filters */}
       <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -333,12 +598,19 @@ export default function DashboardPage() {
                       className="h-full w-full object-cover"
                     />
                   ) : (
-                    <div className="flex h-full items-center justify-center text-slate-600">
-                      <Video className="h-8 w-8" />
+                    <div className="flex h-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-slate-900 to-slate-950 text-slate-500">
+                      {video.sourcePlatform === 'manual' ? (
+                        <FileText className="h-9 w-9 text-purple-400/70" />
+                      ) : video.mediaMimeType?.startsWith('audio/') ? (
+                        <FileAudio className="h-9 w-9 text-sky-400/70" />
+                      ) : (
+                        <Video className="h-9 w-9 text-sky-400/70" />
+                      )}
                     </div>
                   )}
-                  <div className="absolute left-3 top-3">
+                  <div className="absolute left-3 top-3 flex items-center gap-1.5">
                     <StatusBadge status={video.status} stage={video.stage} />
+                    <PlatformBadge platform={video.sourcePlatform} />
                   </div>
                   <button
                     type="button"

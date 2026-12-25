@@ -1,14 +1,18 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { createProviderBundle } from '@vidora/ai';
 import { loadConfig } from '@vidora/config';
 import {
+  ALLOWED_UPLOAD_MIME_TYPES,
   parseAndValidateVideoUrl,
+  validateOptionalReferenceUrl,
   type CreateNoteRequest,
   type LearningNoteDto,
   type PaginationQuery,
   type ProcessingStage,
   type StructuredSummaryOutput,
+  type SubmitManualSourceRequest,
   type SubmitVideoRequest,
   type TranscriptResponse,
   type VideoItem,
@@ -33,6 +37,38 @@ const STAGE_LABELS: Record<ProcessingStage, string> = {
   failed: 'Processing stopped',
 };
 
+const EXT_MIME_FALLBACK: Record<string, string> = {
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+};
+
+const MIME_TO_EXT: Record<string, string> = {
+  'video/mp4': '.mp4',
+  'video/quicktime': '.mov',
+  'video/webm': '.webm',
+  'audio/mpeg': '.mp3',
+  'audio/mp3': '.mp3',
+  'audio/mp4': '.m4a',
+  'audio/x-m4a': '.m4a',
+  'audio/m4a': '.m4a',
+  'audio/wav': '.wav',
+  'audio/x-wav': '.wav',
+  'audio/ogg': '.ogg',
+  'audio/webm': '.webm',
+};
+
+export interface UploadedMediaFile {
+  originalname: string;
+  mimetype: string;
+  buffer: Buffer;
+  size: number;
+}
+
 @Injectable()
 export class VideosService {
   private readonly config = loadConfig();
@@ -51,9 +87,12 @@ export class VideosService {
   private mapVideo(
     video: {
       id: string;
+      ownerId?: string;
       sourcePlatform: string;
       sourceVideoId: string;
       canonicalUrl: string;
+      mediaStorageKey?: string | null;
+      mediaMimeType?: string | null;
       title: string | null;
       description: string | null;
       thumbnailUrl: string | null;
@@ -70,12 +109,23 @@ export class VideosService {
       _count?: { transcripts: number; summaries: number };
     },
   ): VideoItem {
+    let mediaUrl: string | null = null;
+    if (video.sourcePlatform === 'upload' && video.mediaStorageKey && video.ownerId) {
+      const signed = this.storage.signPlaybackToken(video.id, video.ownerId, 3600);
+      mediaUrl = `${this.config.API_BASE_URL}/api/videos/${video.id}/media?token=${encodeURIComponent(signed.token)}`;
+    }
+
     return {
       id: video.id,
       sourcePlatform: video.sourcePlatform,
       sourceVideoId: video.sourceVideoId,
       canonicalUrl: video.canonicalUrl,
-      embedUrl: `https://www.youtube-nocookie.com/embed/${video.sourceVideoId}`,
+      embedUrl:
+        video.sourcePlatform === 'youtube'
+          ? `https://www.youtube-nocookie.com/embed/${video.sourceVideoId}`
+          : null,
+      mediaUrl,
+      mediaMimeType: video.mediaMimeType ?? null,
       title: video.title,
       description: video.description,
       thumbnailUrl: video.thumbnailUrl,
@@ -197,6 +247,302 @@ export class VideosService {
       }),
       reused: false,
     };
+  }
+
+  async submitUploadedMedia(
+    ownerId: string,
+    file: UploadedMediaFile | undefined,
+    meta: { title?: string; sourceUrl?: string; language?: string },
+  ) {
+    if (!file || !file.buffer || file.size <= 0) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        'Please attach a non-empty video or audio file.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const maxBytes = this.config.MAX_UPLOAD_MB * 1024 * 1024;
+    if (file.size > maxBytes) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        `File exceeds maximum allowed size of ${this.config.MAX_UPLOAD_MB} MB.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const rawExt = path.extname(file.originalname || '').toLowerCase();
+    let mimeType = (file.mimetype || '').toLowerCase();
+    if (
+      !(ALLOWED_UPLOAD_MIME_TYPES as readonly string[]).includes(mimeType) &&
+      rawExt in EXT_MIME_FALLBACK
+    ) {
+      mimeType = EXT_MIME_FALLBACK[rawExt]!;
+    }
+
+    if (!(ALLOWED_UPLOAD_MIME_TYPES as readonly string[]).includes(mimeType)) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        'Unsupported file format. Please upload MP4, MOV, WebM, MP3, M4A, WAV, or OGG.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    let referenceUrl: string | null = null;
+    if (meta.sourceUrl?.trim()) {
+      const checked = validateOptionalReferenceUrl(meta.sourceUrl);
+      if (!checked.ok) {
+        throw new AppError(checked.code, checked.message, HttpStatus.BAD_REQUEST);
+      }
+      referenceUrl = checked.url;
+    }
+
+    const sourceVideoId = crypto.createHash('sha256').update(file.buffer).digest('hex').slice(0, 32);
+
+    const existing = await prisma.video.findUnique({
+      where: {
+        ownerId_sourcePlatform_sourceVideoId: {
+          ownerId,
+          sourcePlatform: 'upload',
+          sourceVideoId,
+        },
+      },
+      include: { _count: { select: { transcripts: true, summaries: true } } },
+    });
+
+    if (existing) {
+      return {
+        video: this.mapVideo(existing),
+        reused: true,
+      };
+    }
+
+    await this.usageService.assertDailyQuota(ownerId, 'video_submit');
+
+    const user = await prisma.user.findUnique({
+      where: { id: ownerId },
+      select: { preferredLanguage: true },
+    });
+
+    const videoId = crypto.randomUUID();
+    const ext = MIME_TO_EXT[mimeType] ?? (rawExt || '.bin');
+    const storageKey = `media/${ownerId}/${videoId}${ext}`;
+    await this.storage.putObject(storageKey, file.buffer);
+
+    const sanitizedName = path
+      .basename(file.originalname || 'Uploaded Media', rawExt)
+      .replace(/[_-]+/g, ' ')
+      .trim()
+      .slice(0, 180);
+    const title = meta.title?.trim().slice(0, 200) || sanitizedName || 'Uploaded Media';
+    const canonicalUrl = referenceUrl ?? `upload://${sourceVideoId}`;
+    const idempotencyKey = `upload:${ownerId}:${sourceVideoId}`;
+
+    let created;
+    try {
+      created = await prisma.$transaction(async (tx) => {
+        const video = await tx.video.create({
+          data: {
+            id: videoId,
+            ownerId,
+            sourcePlatform: 'upload',
+            sourceVideoId,
+            canonicalUrl,
+            title,
+            mediaStorageKey: storageKey,
+            mediaMimeType: mimeType,
+            mediaSizeBytes: file.size,
+            language: meta.language?.trim() || user?.preferredLanguage || 'en',
+            status: 'queued',
+            stage: 'queued',
+            isFavorite: false,
+            expiresAt: this.computeExpiresAt(),
+          },
+        });
+
+        const job = await tx.processingJob.create({
+          data: {
+            videoId: video.id,
+            jobType: 'video_ingestion',
+            status: 'queued',
+            stage: 'queued',
+            idempotencyKey,
+          },
+        });
+
+        return { video, job };
+      });
+    } catch (err) {
+      await this.storage.deleteObject(storageKey).catch(() => {});
+      throw err;
+    }
+
+    await this.usageService.recordUsage({
+      userId: ownerId,
+      videoId: created.video.id,
+      operation: 'video_submit',
+      provider: 'upload',
+      model: 'ingestion',
+      inputUnits: 1,
+    });
+
+    await this.queueService.enqueueVideoProcessing(
+      {
+        videoId: created.video.id,
+        processingJobId: created.job.id,
+        ownerId,
+        preferredLanguage: created.video.language ?? 'en',
+      },
+      idempotencyKey,
+    );
+
+    return {
+      video: this.mapVideo({
+        ...created.video,
+        _count: { transcripts: 0, summaries: 0 },
+      }),
+      reused: false,
+    };
+  }
+
+  async submitManualSource(ownerId: string, input: SubmitManualSourceRequest) {
+    let referenceUrl: string | null = null;
+    if (input.sourceUrl) {
+      const checked = validateOptionalReferenceUrl(input.sourceUrl);
+      if (!checked.ok) {
+        throw new AppError(checked.code, checked.message, HttpStatus.BAD_REQUEST);
+      }
+      referenceUrl = checked.url;
+    }
+
+    const sourceVideoId = crypto
+      .createHash('sha256')
+      .update(`${input.title}\n${input.text}`)
+      .digest('hex')
+      .slice(0, 32);
+
+    const existing = await prisma.video.findUnique({
+      where: {
+        ownerId_sourcePlatform_sourceVideoId: {
+          ownerId,
+          sourcePlatform: 'manual',
+          sourceVideoId,
+        },
+      },
+      include: { _count: { select: { transcripts: true, summaries: true } } },
+    });
+
+    if (existing) {
+      return {
+        video: this.mapVideo(existing),
+        reused: true,
+      };
+    }
+
+    await this.usageService.assertDailyQuota(ownerId, 'video_submit');
+
+    const user = await prisma.user.findUnique({
+      where: { id: ownerId },
+      select: { preferredLanguage: true },
+    });
+
+    const canonicalUrl = referenceUrl ?? `manual://${sourceVideoId}`;
+    const idempotencyKey = input.idempotencyKey ?? `manual:${ownerId}:${sourceVideoId}`;
+
+    const created = await prisma.$transaction(async (tx) => {
+      const video = await tx.video.create({
+        data: {
+          ownerId,
+          sourcePlatform: 'manual',
+          sourceVideoId,
+          canonicalUrl,
+          title: input.title,
+          sourceText: input.text,
+          language: input.language ?? user?.preferredLanguage ?? 'en',
+          status: 'queued',
+          stage: 'queued',
+          isFavorite: false,
+          expiresAt: this.computeExpiresAt(),
+        },
+      });
+
+      const job = await tx.processingJob.create({
+        data: {
+          videoId: video.id,
+          jobType: 'video_ingestion',
+          status: 'queued',
+          stage: 'queued',
+          idempotencyKey,
+        },
+      });
+
+      return { video, job };
+    });
+
+    await this.usageService.recordUsage({
+      userId: ownerId,
+      videoId: created.video.id,
+      operation: 'video_submit',
+      provider: 'manual',
+      model: 'ingestion',
+      inputUnits: 1,
+    });
+
+    await this.queueService.enqueueVideoProcessing(
+      {
+        videoId: created.video.id,
+        processingJobId: created.job.id,
+        ownerId,
+        preferredLanguage: created.video.language ?? 'en',
+      },
+      idempotencyKey,
+    );
+
+    return {
+      video: this.mapVideo({
+        ...created.video,
+        _count: { transcripts: 0, summaries: 0 },
+      }),
+      reused: false,
+    };
+  }
+
+  async resolveMediaStream(videoId: string, token: string): Promise<{
+    fullPath: string;
+    size: number;
+    contentType: string;
+  }> {
+    if (!token) {
+      throw new AppError('UNAUTHORIZED', 'Missing media playback token.', HttpStatus.UNAUTHORIZED);
+    }
+
+    const video = await prisma.video.findUnique({
+      where: { id: videoId },
+      select: { id: true, ownerId: true, mediaStorageKey: true, mediaMimeType: true },
+    });
+
+    if (!video || !video.mediaStorageKey) {
+      throw new AppError('NOT_FOUND', 'Uploaded media not found.', HttpStatus.NOT_FOUND);
+    }
+
+    if (!this.storage.verifyPlaybackToken(video.id, video.ownerId, token)) {
+      throw new AppError(
+        'FORBIDDEN',
+        'Invalid or expired media playback token.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    try {
+      const { fullPath, size } = await this.storage.statObject(video.mediaStorageKey);
+      return {
+        fullPath,
+        size,
+        contentType: video.mediaMimeType || 'application/octet-stream',
+      };
+    } catch {
+      throw new AppError('NOT_FOUND', 'Media file is no longer available.', HttpStatus.NOT_FOUND);
+    }
   }
 
   async listVideos(ownerId: string, query: PaginationQuery) {
@@ -328,7 +674,11 @@ export class VideosService {
       select: { storageKey: true },
     });
     await prisma.video.delete({ where: { id: video.id } });
-    await Promise.all(audioAssets.map((a) => this.storage.deleteObject(a.storageKey).catch(() => {})));
+    const keysToDelete = audioAssets.map((a) => a.storageKey);
+    if (video.mediaStorageKey) {
+      keysToDelete.push(video.mediaStorageKey);
+    }
+    await Promise.all(keysToDelete.map((k) => this.storage.deleteObject(k).catch(() => {})));
     return { deleted: true };
   }
 

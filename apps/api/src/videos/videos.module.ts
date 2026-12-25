@@ -1,11 +1,11 @@
 import { Module } from '@nestjs/common';
 import { QueueService } from '../common/queue.service';
 import { PrivateStorageService } from '../common/storage.service';
-import { VideosController } from './videos.controller';
+import { VideoMediaController, VideosController } from './videos.controller';
 import { VideosService } from './videos.service';
 
 @Module({
-  controllers: [VideosController],
+  controllers: [VideosController, VideoMediaController],
   providers: [VideosService, QueueService, PrivateStorageService],
   exports: [VideosService, QueueService],
 })

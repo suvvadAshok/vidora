@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ManualTextSourceAdapter,
   MockEmbeddingProvider,
   MockLlmProvider,
+  MockSttProvider,
   MockTtsProvider,
   buildGroundedChatPrompt,
+  buildSegmentsFromManualText,
   buildSemanticChunks,
   normalizeTranscriptSegments,
   sanitizeSummaryChapters,
@@ -144,6 +147,38 @@ describe('mock providers', () => {
     });
     expect(abstained.insufficientEvidence).toBe(true);
     expect(abstained.citations).toHaveLength(0);
+  });
+
+  it('produces timestamped segments from manual text and mock STT', async () => {
+    const manualSegments = buildSegmentsFromManualText(
+      'First paragraph explains Instagram Reels architecture and why transcripts are needed.\n\nSecond paragraph explains semantic chunking with pgvector embeddings.',
+      'en',
+    );
+    expect(manualSegments.length).toBe(2);
+    expect(manualSegments[0]!.startMs).toBe(0);
+    expect(manualSegments[1]!.startMs).toBe(manualSegments[0]!.endMs);
+
+    const adapter = new ManualTextSourceAdapter();
+    const tr = await adapter.fetchTranscript({
+      videoId: '00000000-0000-0000-0000-000000000001',
+      sourcePlatform: 'manual',
+      sourceVideoId: 'abc123',
+      canonicalUrl: 'https://www.instagram.com/reel/abc123/',
+      title: 'Saved Reel Notes',
+      sourceText:
+        'This saved Reel explains how vector indexes speed up semantic search across large libraries.',
+      preferredLanguage: 'en',
+    });
+    expect(tr.available).toBe(true);
+    if (tr.available) {
+      expect(tr.sourceType).toBe('manual_text');
+      expect(tr.segments.length).toBeGreaterThan(0);
+    }
+
+    const stt = new MockSttProvider();
+    const sttRes = await stt.transcribeAudioFile({ filePath: '/tmp/fake.mp4', language: 'en' });
+    expect(sttRes.segments.length).toBeGreaterThanOrEqual(3);
+    expect(sttRes.durationSeconds).toBe(90);
   });
 });
 

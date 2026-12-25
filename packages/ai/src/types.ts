@@ -1,6 +1,7 @@
 import type {
   CitationDto,
   StructuredSummaryOutput,
+  SupportedPlatform,
   TeachingMode,
   TranscriptSourceType,
 } from '@vidora/contracts';
@@ -101,6 +102,36 @@ export interface TtsProvider {
   }>;
 }
 
+export interface SttTranscriptionResult {
+  language: string;
+  durationSeconds: number | null;
+  segments: RawTranscriptSegment[];
+  provider: string;
+  model: string;
+  estimatedCostUsd: number;
+}
+
+export interface SttProvider {
+  readonly name: string;
+  readonly model: string;
+  transcribeAudioFile(input: {
+    filePath: string;
+    language?: string;
+  }): Promise<SttTranscriptionResult>;
+}
+
+export interface VideoSourceContext {
+  videoId: string;
+  sourcePlatform: SupportedPlatform;
+  sourceVideoId: string;
+  canonicalUrl: string;
+  title?: string | null;
+  mediaStorageKey?: string | null;
+  mediaMimeType?: string | null;
+  sourceText?: string | null;
+  preferredLanguage?: string;
+}
+
 export interface VideoMetadataResult {
   title: string;
   description: string | null;
@@ -117,6 +148,11 @@ export type TranscriptFetchResult =
       provider: string;
       language: string;
       segments: RawTranscriptSegment[];
+      sttUsage?: {
+        durationSeconds: number | null;
+        estimatedCostUsd: number;
+        model: string;
+      };
     }
   | {
       available: false;
@@ -125,12 +161,9 @@ export type TranscriptFetchResult =
     };
 
 export interface VideoSourceAdapter {
-  readonly platform: 'youtube';
+  readonly platform: SupportedPlatform;
   readonly providerName: string;
-  fetchMetadata(sourceVideoId: string, canonicalUrl: string): Promise<VideoMetadataResult>;
-  fetchTranscript(
-    sourceVideoId: string,
-    preferredLanguage?: string,
-  ): Promise<TranscriptFetchResult>;
+  fetchMetadata(ctx: VideoSourceContext): Promise<VideoMetadataResult>;
+  fetchTranscript(ctx: VideoSourceContext): Promise<TranscriptFetchResult>;
 }
 

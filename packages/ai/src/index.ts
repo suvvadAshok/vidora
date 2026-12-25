@@ -2,7 +2,10 @@ export * from './types.js';
 export * from './chunker.js';
 export * from './prompts.js';
 export * from './factory.js';
+export * from './media/ffmpeg.js';
 export * from './adapters/mock.js';
 export * from './adapters/openai.js';
+export * from './adapters/openai-stt.js';
 export * from './adapters/youtube.js';
-
+export * from './adapters/upload.js';
+export * from './adapters/manual.js';

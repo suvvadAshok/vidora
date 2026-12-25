@@ -1,4 +1,4 @@
-export type SupportedPlatform = 'youtube';
+export type SupportedPlatform = 'youtube' | 'upload' | 'manual';
 
 export interface ParsedVideoUrl {
   platform: SupportedPlatform;
@@ -124,5 +124,70 @@ export function parseAndValidateVideoUrl(rawInput: string): UrlValidationResult 
       embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}`,
     },
   };
+}
+
+export type ReferenceUrlValidationResult =
+  | { ok: true; url: string }
+  | { ok: false; code: 'VALIDATION_ERROR' | 'UNSUPPORTED_URL'; message: string };
+
+/**
+ * Validates an optional public reference URL (e.g., Instagram Reel, TikTok, or article bookmark)
+ * with SSRF protections: only http(s), no credentials, no custom ports, no private/loopback IPs.
+ */
+export function validateOptionalReferenceUrl(rawInput: string): ReferenceUrlValidationResult {
+  const trimmed = rawInput.trim();
+  if (!trimmed || trimmed.length > 2048) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: 'Please provide a valid URL under 2048 characters.',
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: 'The provided reference link is not a valid URL.',
+    };
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED_URL',
+      message: 'Only http and https URLs are supported.',
+    };
+  }
+
+  if (parsed.username || parsed.password) {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED_URL',
+      message: 'URLs with embedded credentials are not allowed.',
+    };
+  }
+
+  if (parsed.port && parsed.port !== '80' && parsed.port !== '443') {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED_URL',
+      message: 'Custom ports are not allowed for reference URLs.',
+    };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (IPV4_OR_PRIVATE_REGEX.test(host) || /^\d+\.\d+\.\d+\.\d+$/.test(host) || !host.includes('.')) {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED_URL',
+      message: 'Private, loopback, and raw IP addresses are not permitted.',
+    };
+  }
+
+  return { ok: true, url: parsed.toString() };
 }
 

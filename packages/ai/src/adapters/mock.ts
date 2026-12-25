@@ -11,11 +11,14 @@ import type {
   GroundedChatInput,
   GroundedChatResult,
   LlmProvider,
+  SttProvider,
+  SttTranscriptionResult,
   SummaryGenerationResult,
   TranscriptFetchResult,
   TtsProvider,
   VideoMetadataResult,
   VideoSourceAdapter,
+  VideoSourceContext,
 } from '../types.js';
 
 /**
@@ -255,26 +258,64 @@ export class MockTtsProvider implements TtsProvider {
   }
 }
 
+export class MockSttProvider implements SttProvider {
+  readonly name = 'mock';
+  readonly model = 'mock-whisper-v1';
+
+  async transcribeAudioFile(input: {
+    filePath: string;
+    language?: string;
+  }): Promise<SttTranscriptionResult> {
+    const language = input.language ?? 'en';
+    return {
+      language,
+      durationSeconds: 90,
+      provider: this.name,
+      model: this.model,
+      estimatedCostUsd: 0,
+      segments: [
+        {
+          startMs: 0,
+          endMs: 22_000,
+          language,
+          text: 'Welcome to this uploaded media clip. In the opening segment, we introduce the core concept and why understanding the underlying workflow matters.',
+        },
+        {
+          startMs: 22_000,
+          endMs: 54_000,
+          language,
+          text: 'Next, we walk through the practical steps you can apply immediately, highlighting common pitfalls and how to verify each stage cleanly.',
+        },
+        {
+          startMs: 54_000,
+          endMs: 90_000,
+          language,
+          text: 'Finally, we summarize the key takeaways so you can revisit timestamps, save personal notes, and ask follow-up questions in your learning workspace.',
+        },
+      ],
+    };
+  }
+}
+
 export class MockVideoSourceAdapter implements VideoSourceAdapter {
   readonly platform = 'youtube' as const;
   readonly providerName = 'mock-youtube';
 
-  async fetchMetadata(sourceVideoId: string): Promise<VideoMetadataResult> {
+  async fetchMetadata(ctx: VideoSourceContext): Promise<VideoMetadataResult> {
     return {
-      title: `Interactive Learning Session (${sourceVideoId})`,
+      title: `Interactive Learning Session (${ctx.sourceVideoId})`,
       description:
         'Development mock metadata. Configure YOUTUBE_API_KEY or VIDEO_ADAPTER_MODE=youtube for live YouTube ingestion.',
-      thumbnailUrl: `https://i.ytimg.com/vi/${sourceVideoId}/hqdefault.jpg`,
+      thumbnailUrl: `https://i.ytimg.com/vi/${ctx.sourceVideoId}/hqdefault.jpg`,
       durationSeconds: 360,
       language: 'en',
       authorName: 'Vidora Demo Channel',
     };
   }
 
-  async fetchTranscript(
-    sourceVideoId: string,
-    preferredLanguage = 'en',
-  ): Promise<TranscriptFetchResult> {
+  async fetchTranscript(ctx: VideoSourceContext): Promise<TranscriptFetchResult> {
+    const sourceVideoId = ctx.sourceVideoId;
+    const preferredLanguage = ctx.preferredLanguage ?? 'en';
     if (sourceVideoId === 'NO_CAPTIONS') {
       return {
         available: false,

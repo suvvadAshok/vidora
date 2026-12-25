@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatMs, parseAndValidateVideoUrl } from '../index.js';
+import { formatMs, parseAndValidateVideoUrl, validateOptionalReferenceUrl } from '../index.js';
 
 describe('parseAndValidateVideoUrl', () => {
   it('canonicalizes standard YouTube watch URLs', () => {
@@ -54,6 +54,32 @@ describe('parseAndValidateVideoUrl', () => {
     expect(parseAndValidateVideoUrl('not-a-url').ok).toBe(false);
     expect(parseAndValidateVideoUrl('https://www.youtube.com/watch?v=short').ok).toBe(false);
     expect(parseAndValidateVideoUrl('https://www.youtube.com/').ok).toBe(false);
+  });
+});
+
+describe('validateOptionalReferenceUrl', () => {
+  it('allows public Instagram, TikTok, and web URLs', () => {
+    for (const url of [
+      'https://www.instagram.com/reel/Cx123456789/',
+      'https://www.tiktok.com/@creator/video/123456',
+      'https://example.com/article',
+    ]) {
+      const res = validateOptionalReferenceUrl(url);
+      expect(res.ok).toBe(true);
+    }
+  });
+
+  it('blocks private IPs, localhost, non-http schemes, credentials, and custom ports', () => {
+    for (const url of [
+      'http://localhost:3000/secret',
+      'http://127.0.0.1/admin',
+      'http://192.168.1.10/reel',
+      'file:///etc/passwd',
+      'https://user:pass@instagram.com/reel/abc',
+      'https://instagram.com:8443/reel/abc',
+    ]) {
+      expect(validateOptionalReferenceUrl(url).ok).toBe(false);
+    }
   });
 });
 

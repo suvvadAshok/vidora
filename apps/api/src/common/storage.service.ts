@@ -2,14 +2,25 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Injectable } from '@nestjs/common';
-import { loadConfig } from '@vidora/config';
+import { loadConfig, resolveStorageDir } from '@vidora/config';
 
 @Injectable()
 export class PrivateStorageService {
   private readonly config = loadConfig();
 
   private get baseDir(): string {
-    return path.resolve(process.cwd(), this.config.OBJECT_STORAGE_LOCAL_DIR);
+    return resolveStorageDir(this.config);
+  }
+
+  getObjectPath(key: string): string {
+    const safeKey = key.replace(/\.\./g, '').replace(/^\/+/, '');
+    return path.join(this.baseDir, safeKey);
+  }
+
+  async statObject(key: string): Promise<{ fullPath: string; size: number }> {
+    const fullPath = this.getObjectPath(key);
+    const stat = await fs.stat(fullPath);
+    return { fullPath, size: stat.size };
   }
 
   async putObject(key: string, data: Buffer): Promise<void> {

@@ -1,15 +1,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { loadConfig } from '@vidora/config';
+import { loadConfig, resolveStorageDir } from '@vidora/config';
 import { prisma } from '@vidora/database';
 
 /**
  * Deletes all non-favorited videos whose expiresAt timestamp has passed,
- * cascading transcripts, chunks, summaries, chapters, chats, notes, jobs, and stored audio files.
+ * cascading transcripts, chunks, summaries, chapters, chats, notes, jobs, and stored audio/media files.
  */
 export async function cleanupExpiredVideos(now = new Date()): Promise<{ deletedVideos: number }> {
   const config = loadConfig();
-  const baseDir = path.resolve(process.cwd(), config.OBJECT_STORAGE_LOCAL_DIR);
+  const baseDir = resolveStorageDir(config);
 
   const expired = await prisma.video.findMany({
     where: {
@@ -18,6 +18,7 @@ export async function cleanupExpiredVideos(now = new Date()): Promise<{ deletedV
     },
     select: {
       id: true,
+      mediaStorageKey: true,
       audioAssets: { select: { storageKey: true } },
     },
   });
@@ -27,7 +28,10 @@ export async function cleanupExpiredVideos(now = new Date()): Promise<{ deletedV
   }
 
   const videoIds = expired.map((v) => v.id);
-  const storageKeys = expired.flatMap((v) => v.audioAssets.map((a) => a.storageKey));
+  const storageKeys = expired.flatMap((v) => [
+    ...v.audioAssets.map((a) => a.storageKey),
+    ...(v.mediaStorageKey ? [v.mediaStorageKey] : []),
+  ]);
 
   const deleted = await prisma.video.deleteMany({
     where: {

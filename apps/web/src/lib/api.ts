@@ -8,6 +8,7 @@ import type {
   LearningNoteDto,
   LoginRequest,
   RegisterRequest,
+  SubmitManualSourceRequest,
   SubmitVideoRequest,
   TranscriptResponse,
   UpdateProfileRequest,
@@ -37,13 +38,14 @@ export class ApiClientError extends Error {
 }
 
 async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
       credentials: 'include',
       headers: {
-        'Content-Type': 'application/json',
+        ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
         ...(init.headers ?? {}),
       },
     });
@@ -110,6 +112,16 @@ export const api = {
   videos: {
     submit: (body: SubmitVideoRequest) =>
       apiFetch<{ video: VideoItem; reused: boolean }>('/api/videos', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    upload: (formData: FormData) =>
+      apiFetch<{ video: VideoItem; reused: boolean }>('/api/videos/upload', {
+        method: 'POST',
+        body: formData,
+      }),
+    submitManual: (body: SubmitManualSourceRequest) =>
+      apiFetch<{ video: VideoItem; reused: boolean }>('/api/videos/manual', {
         method: 'POST',
         body: JSON.stringify(body),
       }),

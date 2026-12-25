@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import {
   Body,
   Controller,
@@ -9,16 +10,23 @@ import {
   Post,
   Query,
   Req,
+  Res,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import {
   CreateNoteRequestSchema,
   PaginationQuerySchema,
+  SubmitManualSourceRequestSchema,
   SubmitVideoRequestSchema,
   ToggleFavoriteRequestSchema,
 } from '@vidora/contracts';
+import type { Request, Response } from 'express';
+import { memoryStorage } from 'multer';
 import { AuthGuard } from '../auth/auth.guard';
 import type { RequestWithContext } from '../common/request-id.middleware';
 import { parseOrThrow } from '../common/zod.util';
@@ -36,6 +44,34 @@ export class VideosController {
   async submitVideo(@Req() req: RequestWithContext, @Body() body: unknown) {
     const dto = parseOrThrow(SubmitVideoRequestSchema, body);
     return this.videosService.submitVideo(req.user!.id, dto);
+  }
+
+  @Post('upload')
+  @ApiConsumes('multipart/form-data')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 500 * 1024 * 1024 },
+    }),
+  )
+  async uploadMedia(
+    @Req() req: RequestWithContext,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Body() body: Record<string, string | undefined>,
+  ) {
+    return this.videosService.submitUploadedMedia(req.user!.id, file, {
+      title: body?.title,
+      sourceUrl: body?.sourceUrl,
+      language: body?.language,
+    });
+  }
+
+  @Post('manual')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async submitManual(@Req() req: RequestWithContext, @Body() body: unknown) {
+    const dto = parseOrThrow(SubmitManualSourceRequestSchema, body);
+    return this.videosService.submitManualSource(req.user!.id, dto);
   }
 
   @Get()
@@ -127,3 +163,53 @@ export class VideosController {
   }
 }
 
+/**
+ * Signed-token media streaming endpoint for uploaded video/audio playback.
+ * Supports HTTP Range requests (206 Partial Content) so HTML5 players can seek smoothly.
+ */
+@ApiTags('Videos')
+@Controller('api/videos')
+export class VideoMediaController {
+  constructor(private readonly videosService: VideosService) {}
+
+  @Get(':id/media')
+  async streamMedia(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('token') token: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const { fullPath, size, contentType } = await this.videosService.resolveMediaStream(id, token);
+    const rangeHeader = req.headers.range;
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+
+    if (rangeHeader) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+      if (!match) {
+        res.status(416).setHeader('Content-Range', `bytes */${size}`).end();
+        return;
+      }
+
+      const start = match[1] ? Number.parseInt(match[1], 10) : 0;
+      const end = match[2] ? Math.min(size - 1, Number.parseInt(match[2], 10)) : size - 1;
+
+      if (start >= size || start > end || start < 0) {
+        res.status(416).setHeader('Content-Range', `bytes */${size}`).end();
+        return;
+      }
+
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
+      res.setHeader('Content-Length', String(end - start + 1));
+      fs.createReadStream(fullPath, { start, end }).pipe(res);
+      return;
+    }
+
+    res.status(200);
+    res.setHeader('Content-Length', String(size));
+    fs.createReadStream(fullPath).pipe(res);
+  }
+}

@@ -2,9 +2,10 @@ import {
   buildSemanticChunks,
   createProviderBundle,
   normalizeTranscriptSegments,
+  type VideoSourceContext,
 } from '@vidora/ai';
 import { loadConfig } from '@vidora/config';
-import type { ProcessingStage, VideoStatus } from '@vidora/contracts';
+import type { ProcessingStage, SupportedPlatform, VideoStatus } from '@vidora/contracts';
 import { Prisma, prisma, updateChunkEmbedding } from '@vidora/database';
 import { UnrecoverableError } from 'bullmq';
 
@@ -86,16 +87,30 @@ export async function processVideoJob(
   });
 
   try {
+    const sourceAdapter = providers.getVideoSourceAdapter(video.sourcePlatform);
+    const sourceContext: VideoSourceContext = {
+      videoId: video.id,
+      sourcePlatform: (video.sourcePlatform as SupportedPlatform) || 'youtube',
+      sourceVideoId: video.sourceVideoId,
+      canonicalUrl: video.canonicalUrl,
+      title: video.title,
+      mediaStorageKey: video.mediaStorageKey,
+      mediaMimeType: video.mediaMimeType,
+      sourceText: video.sourceText,
+      preferredLanguage: preferredLanguage ?? video.language ?? 'en',
+    };
+
     // Stage 1: Metadata
     await updateStage(videoId, processingJobId, 'processing', 'metadata');
-    logEvent('info', 'stage_metadata', { videoId, sourceVideoId: video.sourceVideoId });
+    logEvent('info', 'stage_metadata', {
+      videoId,
+      sourcePlatform: video.sourcePlatform,
+      sourceVideoId: video.sourceVideoId,
+    });
 
     let metadata;
     try {
-      metadata = await providers.videoSource.fetchMetadata(
-        video.sourceVideoId,
-        video.canonicalUrl,
-      );
+      metadata = await sourceAdapter.fetchMetadata(sourceContext);
     } catch (err) {
       const errCode = (err as { code?: string })?.code;
       if (errCode === 'PRIVATE_OR_RESTRICTED') {
@@ -121,20 +136,40 @@ export async function processVideoJob(
 
     // Stage 2: Transcript acquisition
     await updateStage(videoId, processingJobId, 'processing', 'transcript');
-    logEvent('info', 'stage_transcript', { videoId });
+    logEvent('info', 'stage_transcript', { videoId, sourcePlatform: video.sourcePlatform });
 
-    const transcriptResult = await providers.videoSource.fetchTranscript(
-      video.sourceVideoId,
-      preferredLanguage ?? metadata.language ?? 'en',
-    );
+    const transcriptResult = await sourceAdapter.fetchTranscript({
+      ...sourceContext,
+      preferredLanguage: preferredLanguage ?? metadata.language ?? 'en',
+    });
 
     if (!transcriptResult.available) {
-      await updateStage(videoId, processingJobId, 'no_transcript', 'failed', {
+      const terminalStatus: VideoStatus =
+        transcriptResult.code === 'UNSUPPORTED_URL' ||
+        transcriptResult.code === 'PRIVATE_OR_RESTRICTED'
+          ? 'unsupported'
+          : 'no_transcript';
+      await updateStage(videoId, processingJobId, terminalStatus, 'failed', {
         code: transcriptResult.code,
         message: transcriptResult.message,
       });
       logEvent('warn', 'transcript_unavailable', { videoId, code: transcriptResult.code });
       throw new UnrecoverableError(transcriptResult.message);
+    }
+
+    if (transcriptResult.sttUsage) {
+      await prisma.usageRecord.create({
+        data: {
+          userId: ownerId,
+          videoId,
+          operation: 'stt_transcribe',
+          provider: transcriptResult.provider,
+          model: transcriptResult.sttUsage.model,
+          inputUnits: transcriptResult.sttUsage.durationSeconds ?? 0,
+          outputUnits: transcriptResult.segments.length,
+          estimatedCost: transcriptResult.sttUsage.estimatedCostUsd,
+        },
+      });
     }
 
     const normalized = normalizeTranscriptSegments(transcriptResult.segments);
