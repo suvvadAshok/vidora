@@ -1,8 +1,23 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { createProviderBundle } from '@vidora/ai';
 import { loadConfig } from '@vidora/config';
-import type { ChatMessageDto, ChatRequest, CitationDto, TeachingMode } from '@vidora/contracts';
-import { Prisma, prisma, searchVideoChunksHybrid } from '@vidora/database';
+import type {
+  ChatMessageDto,
+  ChatRequest,
+  CitationDto,
+  LibraryChatRequest,
+  LibraryChatResponse,
+  LibraryCitationDto,
+  LibrarySearchHit,
+  LibrarySearchQuery,
+  TeachingMode,
+} from '@vidora/contracts';
+import {
+  Prisma,
+  prisma,
+  searchLibraryChunksHybrid,
+  searchVideoChunksHybrid,
+} from '@vidora/database';
 import { AppError } from '../common/errors';
 import { UsageService } from '../usage/usage.service';
 
@@ -241,6 +256,115 @@ export class ChatService {
       conversationId: conversation.id,
       videoId: conversation.videoId,
       messages: conversation.messages.map((m) => this.mapMessage(m)),
+    };
+  }
+
+  async searchLibrary(
+    userId: string,
+    query: LibrarySearchQuery,
+  ): Promise<{ query: string; hits: LibrarySearchHit[] }> {
+    const embedded = await this.providers.embeddings.embedTexts([query.q]);
+    const queryEmbedding = embedded.embeddings[0] ?? [];
+
+    const rows = await searchLibraryChunksHybrid(prisma, {
+      ownerId: userId,
+      queryText: query.q,
+      queryEmbedding,
+      embeddingModel: this.providers.embeddings.model,
+      sourcePlatform: query.sourcePlatform,
+      favoritesOnly: query.favoritesOnly,
+      topK: query.limit,
+    });
+
+    return {
+      query: query.q,
+      hits: rows.map((row) => ({
+        chunkId: row.id,
+        videoId: row.videoId,
+        videoTitle: row.videoTitle || row.canonicalUrl,
+        sourcePlatform: row.sourcePlatform,
+        canonicalUrl: row.canonicalUrl,
+        startMs: row.startMs,
+        endMs: row.endMs,
+        text: row.text,
+        score: Number(row.score.toFixed(4)),
+      })),
+    };
+  }
+
+  async askLibraryQuestion(
+    userId: string,
+    input: LibraryChatRequest,
+  ): Promise<LibraryChatResponse> {
+    await this.usageService.assertDailyQuota(userId, 'chat_answer');
+
+    const embedded = await this.providers.embeddings.embedTexts([input.question]);
+    const queryEmbedding = embedded.embeddings[0] ?? [];
+
+    const rows = await searchLibraryChunksHybrid(prisma, {
+      ownerId: userId,
+      queryText: input.question,
+      queryEmbedding,
+      embeddingModel: this.providers.embeddings.model,
+      sourcePlatform: input.sourcePlatform,
+      favoritesOnly: input.favoritesOnly,
+      topK: 8,
+    });
+
+    const chunkMeta = new Map(rows.map((r) => [r.id, r]));
+    const matchedVideoIds = new Set(rows.map((r) => r.videoId));
+
+    const grounded = await this.providers.llm.answerGroundedQuestion({
+      videoTitle: `Your Vidora Library (${matchedVideoIds.size} matched ${matchedVideoIds.size === 1 ? 'item' : 'items'})`,
+      question: input.question,
+      mode: input.mode,
+      history: input.history ?? [],
+      chunks: rows.map((r) => ({
+        id: r.id,
+        sequence: r.sequence,
+        text: r.text,
+        startMs: r.startMs,
+        endMs: r.endMs,
+        score: r.score,
+        videoTitle: r.videoTitle || r.canonicalUrl,
+      })),
+      includeGeneralKnowledge: input.includeGeneralKnowledge,
+    });
+
+    const citations: LibraryCitationDto[] = [];
+    for (const cit of grounded.citations) {
+      const meta = chunkMeta.get(cit.chunkId);
+      if (!meta) continue;
+      citations.push({
+        chunkId: cit.chunkId,
+        videoId: meta.videoId,
+        videoTitle: meta.videoTitle || meta.canonicalUrl,
+        sourcePlatform: meta.sourcePlatform,
+        startMs: cit.startMs,
+        endMs: cit.endMs,
+        excerpt: cit.excerpt,
+      });
+    }
+
+    await this.usageService.recordUsage({
+      userId,
+      videoId: null,
+      operation: 'chat_answer',
+      provider: grounded.provider,
+      model: grounded.model,
+      inputUnits: grounded.usage.inputTokens + embedded.usage.inputTokens,
+      outputUnits: grounded.usage.outputTokens,
+      estimatedCost: grounded.usage.estimatedCostUsd + embedded.usage.estimatedCostUsd,
+    });
+
+    return {
+      answer: grounded.answer,
+      generalKnowledgeNote: grounded.generalKnowledgeNote,
+      insufficientEvidence: grounded.insufficientEvidence,
+      citations,
+      matchedVideosCount: matchedVideoIds.size,
+      mode: input.mode,
+      model: grounded.model,
     };
   }
 }

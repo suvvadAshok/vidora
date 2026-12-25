@@ -33,7 +33,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { ApiClientError, api } from '@/lib/api';
@@ -48,6 +48,8 @@ const TEACHING_MODES: Array<{ id: TeachingMode; label: string; hint: string }> =
 export default function VideoWorkspacePage() {
   const params = useParams<{ id: string }>();
   const videoId = params.id;
+  const searchParams = useSearchParams();
+  const initialSeekSec = Number.parseInt(searchParams.get('t') ?? '', 10);
   const router = useRouter();
   const { user, loading: authLoading, notify } = useAuth();
 
@@ -69,7 +71,9 @@ export default function VideoWorkspacePage() {
   const [leftTab, setLeftTab] = useState<'chapters' | 'transcript'>('chapters');
   const [rightTab, setRightTab] = useState<'summary' | 'chat' | 'notes'>('summary');
   const [transcriptSearch, setTranscriptSearch] = useState('');
-  const [activeSeekMs, setActiveSeekMs] = useState<number>(0);
+  const [activeSeekMs, setActiveSeekMs] = useState<number>(
+    Number.isFinite(initialSeekSec) && initialSeekSec > 0 ? initialSeekSec * 1000 : 0,
+  );
 
   // Chat state
   const [mode, setMode] = useState<TeachingMode>('teacher');
@@ -484,7 +488,7 @@ export default function VideoWorkspacePage() {
             <div className="overflow-hidden rounded-2xl border border-slate-800 bg-black aspect-video">
               <iframe
                 ref={iframeRef}
-                src={`${video.embedUrl}?enablejsapi=1&rel=0`}
+                src={`${video.embedUrl}?enablejsapi=1&rel=0${Number.isFinite(initialSeekSec) && initialSeekSec > 0 ? `&start=${initialSeekSec}` : ''}`}
                 title={video.title ?? 'YouTube video player'}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                 allowFullScreen
@@ -528,6 +532,11 @@ export default function VideoWorkspacePage() {
                     }}
                     controls
                     playsInline
+                    onLoadedMetadata={(e) => {
+                      if (Number.isFinite(initialSeekSec) && initialSeekSec > 0) {
+                        e.currentTarget.currentTime = initialSeekSec;
+                      }
+                    }}
                     src={video.mediaUrl}
                     className="h-full w-full"
                   />

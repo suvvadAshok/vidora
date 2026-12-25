@@ -9,6 +9,13 @@ export interface VectorSearchRow {
   score: number;
 }
 
+export interface LibraryVectorSearchRow extends VectorSearchRow {
+  videoId: string;
+  videoTitle: string | null;
+  sourcePlatform: string;
+  canonicalUrl: string;
+}
+
 export function toVectorLiteral(embedding: number[]): string {
   return `[${embedding.map((n) => (Number.isFinite(n) ? n : 0)).join(',')}]`;
 }
@@ -70,6 +77,62 @@ export async function searchVideoChunksHybrid(
         AND tc."embedding" IS NOT NULL
         AND tc."embeddingModel" = ${params.embeddingModel}
       ORDER BY "score" DESC, tc."sequence" ASC
+      LIMIT ${topK}
+    `,
+  );
+
+  return rows;
+}
+
+/**
+ * Cross-video hybrid retrieval (pgvector cosine similarity + PostgreSQL full-text keyword boost)
+ * strictly scoped to all ready videos owned by the authenticated user.
+ */
+export async function searchLibraryChunksHybrid(
+  client: PrismaClient,
+  params: {
+    ownerId: string;
+    queryText: string;
+    queryEmbedding: number[];
+    embeddingModel: string;
+    sourcePlatform?: string;
+    favoritesOnly?: boolean;
+    topK?: number;
+  },
+): Promise<LibraryVectorSearchRow[]> {
+  const topK = Math.min(30, Math.max(1, params.topK ?? 10));
+  const vectorLiteral = toVectorLiteral(params.queryEmbedding);
+  const platformFilter = params.sourcePlatform
+    ? Prisma.sql`AND v."sourcePlatform" = ${params.sourcePlatform}`
+    : Prisma.empty;
+  const favFilter = params.favoritesOnly ? Prisma.sql`AND v."isFavorite" = true` : Prisma.empty;
+
+  const rows = await client.$queryRaw<LibraryVectorSearchRow[]>(
+    Prisma.sql`
+      SELECT
+        tc."id"::text AS "id",
+        tc."sequence",
+        tc."text",
+        tc."startMs",
+        tc."endMs",
+        v."id"::text AS "videoId",
+        v."title" AS "videoTitle",
+        v."sourcePlatform",
+        v."canonicalUrl",
+        (
+          COALESCE(1 - (tc."embedding" <=> ${vectorLiteral}::vector), 0) * 0.7 +
+          LEAST(1.0, ts_rank_cd(to_tsvector('english', tc."text"), plainto_tsquery('english', ${params.queryText})) * 2.0) * 0.3
+        )::float8 AS "score"
+      FROM "TranscriptChunk" tc
+      INNER JOIN "Transcript" t ON t."id" = tc."transcriptId"
+      INNER JOIN "Video" v ON v."id" = t."videoId"
+      WHERE v."ownerId" = ${params.ownerId}::uuid
+        AND v."status" = 'ready'
+        AND tc."embedding" IS NOT NULL
+        AND tc."embeddingModel" = ${params.embeddingModel}
+        ${platformFilter}
+        ${favFilter}
+      ORDER BY "score" DESC, v."createdAt" DESC, tc."sequence" ASC
       LIMIT ${topK}
     `,
   );

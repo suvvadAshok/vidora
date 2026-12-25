@@ -6,6 +6,9 @@ import type {
   CreateNoteRequest,
   GenerateAudioRequest,
   LearningNoteDto,
+  LibraryChatRequest,
+  LibraryChatResponse,
+  LibrarySearchHit,
   LoginRequest,
   RegisterRequest,
   SubmitManualSourceRequest,
@@ -207,6 +210,29 @@ export const api = {
   audio: {
     generate: (videoId: string, body: GenerateAudioRequest) =>
       apiFetch<AudioAssetResponse>(`/api/videos/${videoId}/audio`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+  },
+
+  library: {
+    search: (params: {
+      q: string;
+      limit?: number;
+      sourcePlatform?: 'youtube' | 'upload' | 'manual';
+      favoritesOnly?: boolean;
+    }) => {
+      const qs = new URLSearchParams();
+      qs.set('q', params.q);
+      if (params.limit) qs.set('limit', String(params.limit));
+      if (params.sourcePlatform) qs.set('sourcePlatform', params.sourcePlatform);
+      if (params.favoritesOnly) qs.set('favoritesOnly', 'true');
+      return apiFetch<{ query: string; hits: LibrarySearchHit[] }>(
+        `/api/library/search?${qs.toString()}`,
+      );
+    },
+    chat: (body: LibraryChatRequest) =>
+      apiFetch<LibraryChatResponse>('/api/library/chat', {
         method: 'POST',
         body: JSON.stringify(body),
       }),

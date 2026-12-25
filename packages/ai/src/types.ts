@@ -29,6 +29,7 @@ export interface RetrievedChunk {
   startMs: number;
   endMs: number;
   score: number;
+  videoTitle?: string;
 }
 
 export interface TokenUsage {

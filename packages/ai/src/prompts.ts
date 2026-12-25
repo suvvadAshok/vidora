@@ -65,10 +65,10 @@ export function buildGroundedChatPrompt(input: {
 }): { system: string; user: string } {
   const modeRule = TEACHING_MODE_INSTRUCTIONS[input.mode];
   const evidenceBlock = input.chunks
-    .map(
-      (c) =>
-        `CHUNK_ID=${c.id} START_MS=${c.startMs} END_MS=${c.endMs} (${formatMs(c.startMs)}-${formatMs(c.endMs)}): ${c.text}`,
-    )
+    .map((c) => {
+      const sourcePrefix = c.videoTitle ? `SOURCE="${c.videoTitle}" ` : '';
+      return `${sourcePrefix}CHUNK_ID=${c.id} START_MS=${c.startMs} END_MS=${c.endMs} (${formatMs(c.startMs)}-${formatMs(c.endMs)}): ${c.text}`;
+    })
     .join('\n');
 
   const historyBlock = input.history

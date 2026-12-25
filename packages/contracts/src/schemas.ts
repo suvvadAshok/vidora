@@ -322,3 +322,69 @@ export const UsageSummarySchema = z.object({
 });
 export type UsageSummary = z.infer<typeof UsageSummarySchema>;
 
+// Library-Wide Search & Cross-Video Chat
+export const LibrarySearchQuerySchema = z.object({
+  q: z.string().trim().min(2).max(500),
+  limit: z.coerce.number().int().min(1).max(30).default(10),
+  sourcePlatform: z.enum(['youtube', 'upload', 'manual']).optional(),
+  favoritesOnly: z
+    .union([z.boolean(), z.enum(['true', 'false'])])
+    .transform((v) => v === true || v === 'true')
+    .optional(),
+});
+export type LibrarySearchQuery = z.infer<typeof LibrarySearchQuerySchema>;
+
+export const LibrarySearchHitSchema = z.object({
+  chunkId: z.string().uuid(),
+  videoId: z.string().uuid(),
+  videoTitle: z.string(),
+  sourcePlatform: z.string(),
+  canonicalUrl: z.string(),
+  startMs: z.number().int().min(0),
+  endMs: z.number().int().min(0),
+  text: z.string(),
+  score: z.number(),
+});
+export type LibrarySearchHit = z.infer<typeof LibrarySearchHitSchema>;
+
+export const LibraryChatRequestSchema = z.object({
+  question: z.string().trim().min(1).max(2000),
+  mode: TeachingModeSchema.default('teacher'),
+  sourcePlatform: z.enum(['youtube', 'upload', 'manual']).optional(),
+  favoritesOnly: z.boolean().optional(),
+  includeGeneralKnowledge: z.boolean().default(true),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string().max(4000),
+      }),
+    )
+    .max(10)
+    .optional()
+    .default([]),
+});
+export type LibraryChatRequest = z.infer<typeof LibraryChatRequestSchema>;
+
+export const LibraryCitationSchema = z.object({
+  chunkId: z.string().uuid(),
+  videoId: z.string().uuid(),
+  videoTitle: z.string(),
+  sourcePlatform: z.string(),
+  startMs: z.number().int().min(0),
+  endMs: z.number().int().min(0),
+  excerpt: z.string(),
+});
+export type LibraryCitationDto = z.infer<typeof LibraryCitationSchema>;
+
+export const LibraryChatResponseSchema = z.object({
+  answer: z.string(),
+  generalKnowledgeNote: z.string().nullable(),
+  insufficientEvidence: z.boolean(),
+  citations: z.array(LibraryCitationSchema),
+  matchedVideosCount: z.number().int(),
+  mode: TeachingModeSchema,
+  model: z.string(),
+});
+export type LibraryChatResponse = z.infer<typeof LibraryChatResponseSchema>;
+

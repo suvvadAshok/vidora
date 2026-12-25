@@ -1,6 +1,6 @@
 'use client';
 
-import { BookOpen, LayoutDashboard, LogOut, Settings } from 'lucide-react';
+import { BookOpen, LayoutDashboard, LogOut, Settings, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from './auth-provider';
@@ -42,6 +42,17 @@ export function Navbar() {
               >
                 <LayoutDashboard className="h-4 w-4" />
                 <span className="hidden sm:inline">Dashboard</span>
+              </Link>
+              <Link
+                href="/library"
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                  pathname === '/library'
+                    ? 'bg-slate-800 text-white'
+                    : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
+                }`}
+              >
+                <Sparkles className="h-4 w-4 text-indigo-400" />
+                <span className="hidden sm:inline">Library AI</span>
               </Link>
               <Link
                 href="/settings"
